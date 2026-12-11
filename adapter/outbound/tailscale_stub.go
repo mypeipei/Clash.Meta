@@ -2,10 +2,25 @@
 
 package outbound
 
-import "fmt"
+import (
+	"context"
+	"fmt"
+)
 
 type Tailscale struct {
 	*Base
+}
+
+func (t *Tailscale) StateDir() string {
+	return ""
+}
+
+func (t *Tailscale) InspectStatus(context.Context) (TailscaleStatusSnapshot, error) {
+	return TailscaleStatusSnapshot{}, fmt.Errorf("tailscale support is disabled")
+}
+
+func (t *Tailscale) InspectPing(_ context.Context, targetIP string) (TailscalePingSnapshot, error) {
+	return TailscalePingSnapshot{IP: targetIP, Err: "tailscale support is disabled"}, nil
 }
 
 type TailscaleOption struct {

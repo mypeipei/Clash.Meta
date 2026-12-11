@@ -11,6 +11,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/component/ca"
@@ -46,7 +47,7 @@ type Tailscale struct {
 	backendInitCh   chan struct{}
 	backendInitErr  error
 
-	serverStarted bool
+	serverStarted atomic.Bool
 
 	unregisterDNSResolver func()
 }
@@ -190,7 +191,7 @@ func (t *Tailscale) start() error {
 			t.setBackendInitialized(err)
 			return
 		}
-		t.serverStarted = true
+		t.serverStarted.Store(true)
 		ctx, cancel := context.WithTimeout(t.ctx, 30*time.Second)
 		defer cancel()
 		if err := t.applyPrefs(ctx); err != nil {
@@ -472,8 +473,87 @@ func (t *Tailscale) Close() error {
 	t.startOnce.Do(func() {
 		t.startErr = errors.New("tailscale outbound closed")
 	})
-	if t.server != nil && t.serverStarted { // tsnet.Server.Close() must not be called before or concurrently with Start.
+	if t.server != nil && t.serverStarted.Load() { // tsnet.Server.Close() must not be called before or concurrently with Start.
 		return t.server.Close()
 	}
 	return nil
+}
+
+func (t *Tailscale) StateDir() string {
+	return t.option.StateDir
+}
+
+func (t *Tailscale) InspectStatus(ctx context.Context) (TailscaleStatusSnapshot, error) {
+	snapshot := TailscaleStatusSnapshot{
+		Started:  t.serverStarted.Load(),
+		StateDir: t.option.StateDir,
+	}
+	if !snapshot.Started || t.server == nil {
+		return snapshot, nil
+	}
+	lc, err := t.server.LocalClient()
+	if err != nil {
+		return snapshot, err
+	}
+	status, err := lc.Status(ctx)
+	if err != nil {
+		return snapshot, err
+	}
+	snapshot.BackendState = status.BackendState
+	if len(status.Health) > 0 {
+		snapshot.Health = append([]string(nil), status.Health...)
+	}
+	if status.Self != nil {
+		for _, ip := range status.Self.TailscaleIPs {
+			snapshot.SelfIPs = append(snapshot.SelfIPs, ip.String())
+		}
+	}
+	for _, peer := range status.Peer {
+		if peer == nil {
+			continue
+		}
+		ips := make([]string, 0, len(peer.TailscaleIPs))
+		for _, ip := range peer.TailscaleIPs {
+			ips = append(ips, ip.String())
+		}
+		snapshot.Peers = append(snapshot.Peers, TailscalePeerSnapshot{
+			HostName:     peer.HostName,
+			DNSName:      peer.DNSName,
+			TailscaleIPs: ips,
+			Online:       peer.Online,
+			Active:       peer.Active,
+			CurAddr:      peer.CurAddr,
+			Relay:        peer.Relay,
+		})
+	}
+	return snapshot, nil
+}
+
+func (t *Tailscale) InspectPing(ctx context.Context, targetIP string) (TailscalePingSnapshot, error) {
+	result := TailscalePingSnapshot{IP: targetIP}
+	if !t.serverStarted.Load() || t.server == nil {
+		result.Err = "tailscale server not started"
+		return result, nil
+	}
+	ip, err := netip.ParseAddr(strings.TrimSpace(targetIP))
+	if err != nil {
+		result.Err = err.Error()
+		return result, nil
+	}
+	lc, err := t.server.LocalClient()
+	if err != nil {
+		result.Err = err.Error()
+		return result, nil
+	}
+	ping, err := lc.Ping(ctx, ip, tailcfg.PingDisco)
+	if err != nil {
+		result.Err = err.Error()
+		return result, nil
+	}
+	result.Endpoint = ping.Endpoint
+	result.DERPRegionID = ping.DERPRegionID
+	result.DERPRegionCode = ping.DERPRegionCode
+	result.LatencyMs = ping.LatencySeconds * 1000
+	result.Err = ping.Err
+	return result, nil
 }
