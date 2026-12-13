@@ -500,6 +500,7 @@ func (t *Tailscale) InspectStatus(ctx context.Context) (TailscaleStatusSnapshot,
 		return snapshot, err
 	}
 	snapshot.BackendState = status.BackendState
+	snapshot.AuthURL = strings.TrimSpace(status.AuthURL)
 	if len(status.Health) > 0 {
 		snapshot.Health = append([]string(nil), status.Health...)
 	}
