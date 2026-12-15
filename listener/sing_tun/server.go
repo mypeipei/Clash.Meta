@@ -436,7 +436,7 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 			return nil, E.New("`auto-route` is required by `auto-redirect`")
 		}
 		disableNFTables, dErr := strconv.ParseBool(os.Getenv("DISABLE_NFTABLES"))
-		l.autoRedirect, err = tun.NewAutoRedirect(tun.AutoRedirectOptions{
+		l.autoRedirect, err = newAutoRedirect(tun.AutoRedirectOptions{
 			TunOptions:             &tunOptions,
 			Context:                ctx,
 			Handler:                handler.TypeMutation(C.REDIR),
